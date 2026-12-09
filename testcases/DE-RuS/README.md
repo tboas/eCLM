@@ -1,16 +1,17 @@
 # eCLM_FYM test cases: Selhausen (DE-RuS)
 
-Two single-point test cases for the `eCLM_FYM_fixes` branch (github.com/tboas/eCLM). One checks backward compatibility; the other exercises the new functionality.
+Single-point test cases for the `eCLM_FYM_fixes` branch (github.com/tboas/eCLM). Two monoculture cases check backward compatibility; the rotation case exercises the new functionality.
 
 | Case | Purpose | Switches | Parameter file | Crops |
 |---|---|---|---|---|
 | `DE-RuS_WWmono_legacy` | backward compatibility: new code with all developments off | `use_cfert`, `use_covercropping`, `use_fruittree` = `.false.` | stock CLM5, 79 PFTs | winter wheat monoculture from the surface file |
+| `DE-RuS_SWmono_legacy` | backward compatibility against eCLM master, bitwise | all three = `.false.` | stock CLM5, 79 PFTs | rainfed spring wheat monoculture (spring wheat surface file in `inputs/`), cold start |
 | `DE-RuS_rotation_cc_full` | new functionality | all three = `.true.` | 81 PFTs (cover crops at 79/80) | realistic rotation with winter cover crops, farmyard manure at the planting of each main crop |
 
 Common settings:
 - **Site:** Selhausen (50.87 N, 6.45 E).
 - **Period:** 2011 to 2019. The rotation case needs a rotation file that covers every simulated year.
-- **Start:** the spun-up restart `CLM51PT_DE-RuS_BGC.clm2.r.1301-01-01-00000.nc` with `use_init_interp = .true.`, so no new spin-up is needed. The first year counts as a run-in year.
+- **Start:** WW and rotation cases start from the spun-up restart `CLM51PT_DE-RuS_BGC.clm2.r.1301-01-01-00000.nc` with `use_init_interp = .true.`, so no new spin-up is needed; the first year counts as a run-in year. The spring wheat case starts cold: the restart has no spring wheat patch to interpolate from.
 - **Forcing:** hourly ERA5, read in place from `/p/data1/jibg36/keller5/DA/TSMP-PDAF/TSMP-PDAF-testcases/eclm_pdaf_derusww/forcings`.
 - **Output:** monthly h0 and daily h1.
 
@@ -18,9 +19,10 @@ Common settings:
 
 ```
 eCLM_FYM_testcase/
-  inputs/    surface, domain, restart, both parameter files, rotation files
+  inputs/    surface files (winter wheat, spring wheat), domain, restart, both parameter files,
+             rotation files
   scripts/   stage_inputs.sh, make_derus_rotation_landuse.py, make_cc_landuse.py,
-             setup_testcase.py
+             setup_testcase.py, make_master_case.sh, compare_cases.py
   cases/     one folder per case, written by setup_testcase
 ```
 
@@ -31,13 +33,37 @@ scripts/stage_inputs.sh                      # copy inputs into inputs/
 ```
 ```python
 %run scripts/make_derus_rotation_landuse.py  # DE-RuS rotation file with cover crops (66 slots)
-%run scripts/setup_testcase.py               # writes both cases from scratch
+%run scripts/setup_testcase.py               # writes all three cases from scratch
 ```
 ```bash
 cd cases/<case> && ./submit.sh
 ```
 
 `setup_testcase` writes every case file itself: lnd_in, drv_in, drv_flds_in, datm_in, the stream files, mosart_in, the modelio files, eclm.job and submit.sh. Before writing anything it checks that all inputs exist and that the parameter file matches the switches.
+
+## Backward compatibility test against eCLM master
+
+The spring wheat case with all switches off is run a second time with eCLM master (https://github.com/HPSCTerrSys/eCLM) and the outputs are compared.
+
+```bash
+# build master (once)
+git clone https://github.com/HPSCTerrSys/eCLM.git eCLM_master && cd eCLM_master
+source <jsc.2025.intel.psmpi>; export CC=mpicc FC=mpifort
+cmake -S src -B bld -DCMAKE_INSTALL_PREFIX=$PWD/install -DCMAKE_BUILD_TYPE=RELEASE
+cmake --build bld --parallel 8 && cmake --install bld
+
+scripts/make_master_case.sh DE-RuS_SWmono_legacy   # writes DE-RuS_SWmono_master
+cd cases/DE-RuS_SWmono_master && ./submit.sh
+```
+```python
+%run scripts/compare_cases.py                # A = branch, B = master; prints differences, plots daily LAI
+```
+
+`make_master_case.sh` removes the branch switches (master does not know them) and sets the three snow conductivity methods that master requires without a default (`snow_thermal_cond_method`, `_glc_method`, `_lake_method`) to `'Jordan1991'`, the formula the branch always uses.
+
+**Result (December 2026):** all 29 monthly and 7 daily variables are bitwise identical over 2011 to 2019.
+
+Winter wheat is not identical to master, from the first day of the run: the base of this branch (`eclm` of HPSCTerrSys/clm5_0) has an extended winter cereal model (cold hardening, frost damage, vernalization, root seed at planting) that master does not have. This difference comes from the base, not from the switches of this branch.
 
 ## New namelist parameters
 

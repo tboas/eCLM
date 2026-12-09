@@ -3,7 +3,7 @@
 setup_testcase.py -- Selhausen (DE-RuS) test cases for eCLM_FYM_fixes, written
 from scratch (no files copied from earlier cases).
 
-Two cases:
+Three cases:
 
   legacy    winter wheat monoculture, ALL developments OFF
             use_cfert = use_covercropping = use_fruittree = .false.
@@ -11,22 +11,25 @@ Two cases:
             no rotation file, no &cfert_inparm
             -> backward-compatibility test
 
+  legacy_sw spring wheat monoculture, ALL OFF, cold start (spring wheat
+            surface file SURF_SW in INPUTS)
+
   rotation  realistic crop rotation with winter cover crops, ALL ON
             use_cfert = use_covercropping = use_fruittree = .true.
             81-PFT parameter file (paramfile = covercrop_paramfile),
-            66-slot rotation file from make_cc_landuse.py,
+            66-slot rotation file from make_derus_rotation_landuse.py,
             &cfert_inparm with default values
 
 Every case file is written by this script: lnd_in, drv_in, drv_flds_in,
 datm_in, the five datm stream files, mosart_in, the nine *_modelio.nml,
-eclm.job and submit.sh. Start from the spun-up DE-RuS restart (FINIDAT, via
+eclm.job and submit.sh. WW and rotation start from the spun-up DE-RuS restart (FINIDAT, via
 use_init_interp), ERA5 forcing read in place from the keller5 PDAF folder.
 
 The script assumes the inputs exist in INPUTS (surface, domain, both parameter
 files, rotation file, restart) and checks every path before writing anything.
 
-Jupyter:   %run setup_testcase.py              (both cases)
-           %run setup_testcase.py legacy
+Jupyter:   %run setup_testcase.py              (all cases)
+           %run setup_testcase.py legacy legacy_sw
            %run setup_testcase.py rotation
 Submit:    cd <case> && ./submit.sh
 """
@@ -57,6 +60,8 @@ ROTATION  = f"{INPUTS}/derus_rotation_cc_landuse.nc"                            
 # spun-up restart; interpolated onto the case at startup (use_init_interp), so the
 # same file serves both cases although their PFT setups differ
 FINIDAT   = f"{INPUTS}/CLM51PT_DE-RuS_BGC.clm2.r.1301-01-01-00000.nc"
+SURF_WW   = "surfdata_1x1_DE-RuS_hist_78pfts_CMIP6_simyr2005_c240813_WWrainfed.nc"
+SURF_SW   = "surfdata_1x1_DE-RuS_hist_78pfts_CMIP6_simyr2005_c240813_SWrainfed.nc"  # rainfed spring wheat
 
 START_YEAR, END_YEAR = 2011, 2019          # simulated years = years of the rotation file; forcing complete 1992-01 .. 2020-07
 CO2_PPMV  = 400.0                          # constant CO2, mean of the 2010s
@@ -81,12 +86,19 @@ CFERT = {
 
 CASE_DEFS = {
     "legacy": dict(
-        name="DE-RuS_WWmono_legacy",
+        name="DE-RuS_WWmono_legacy", surf=SURF_WW, finidat=FINIDAT,
+        paramfile=PARAM79, rotation=None,
+        use_cfert=False, use_covercropping=False, use_fruittree=False,
+    ),
+    # spring wheat monoculture, all off, cold start: the WW restart has no spring
+    # wheat patch and no natural vegetation to fill it from, so init_interp fails
+    "legacy_sw": dict(
+        name="DE-RuS_SWmono_legacy", surf=SURF_SW, finidat=None,
         paramfile=PARAM79, rotation=None,
         use_cfert=False, use_covercropping=False, use_fruittree=False,
     ),
     "rotation": dict(
-        name="DE-RuS_rotation_cc_full",
+        name="DE-RuS_rotation_cc_full", surf=SURF_WW, finidat=FINIDAT,
         paramfile=PARAM81, rotation=ROTATION,
         use_cfert=True, use_covercropping=True, use_fruittree=True,
     ),
@@ -136,9 +148,9 @@ def nml_list(items):
 # checks (nothing is written before all of them pass)
 # =============================================================================
 def check_inputs(d):
-    surf = one_file("surfdata*.nc")
+    surf = f"{INPUTS}/{d['surf']}"
     dom = one_file("domain*.nc")
-    need = [surf, dom, d["paramfile"], ECLM_EXE, FINIDAT,
+    need = [surf, dom, d["paramfile"], ECLM_EXE] + ([d["finidat"]] if d["finidat"] else []) + [
             f"{COMMON}/snicar_drdt_bst_fit_60_c070416.nc",
             f"{COMMON}/snicar_optics_5bnd_c090915.nc",
             f"{COMMON}/fndep_clm_hist_b.e21.BWHIST.f09_g17.CMIP6-historical-WACCM.ensmean_1849-2015_monthly_0.9x1.25_c180926.nc",
@@ -218,7 +230,7 @@ def lnd_in(d, surf, dom):
  create_crop_landunit = .true.
  dtime = 1800
  fatmlndfrc = '{dom}'
- finidat = '{FINIDAT}'
+ finidat = '{d["finidat"] or " "}'
  fsnowaging = '{COMMON}/snicar_drdt_bst_fit_60_c070416.nc'
  fsnowoptics = '{COMMON}/snicar_optics_5bnd_c090915.nc'
  fsurdat = '{surf}'
@@ -256,7 +268,7 @@ def lnd_in(d, surf, dom):
  use_fun = .true.
  use_grainproduct = .true.
  use_hydrstress = .true.
- use_init_interp = .true.
+ use_init_interp = {fl(bool(d["finidat"]))}
  use_lai_streams = .false.
  use_lch4 = .true.
  use_luna = .true.
@@ -933,7 +945,7 @@ def build(key):
           f"use_fruittree={fl(d['use_fruittree'])}")
     if d["rotation"]:
         print(f"   rotation  {os.path.basename(d['rotation'])}")
-    print(f"   period    {START_YEAR}-01-01 .. {END_YEAR + 1}-01-01, start from {os.path.basename(FINIDAT)} (interpolated), ERA5 from {FORC_DIR}")
+    print(f"   period    {START_YEAR}-01-01 .. {END_YEAR + 1}-01-01, {"start from " + os.path.basename(d["finidat"]) + " (interpolated)" if d["finidat"] else "cold start"}, ERA5 from {FORC_DIR}")
     print(f"   files     {', '.join(sorted(p.name for p in Path(case).iterdir() if p.is_file()))}")
     print(f"   submit:   cd {case} && ./submit.sh")
 
